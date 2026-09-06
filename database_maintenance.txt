@@ -229,6 +229,35 @@ day-to-day.
     heroku run rake db:get_jf_data -a w7lt
 
 
+12. db:seed_dev_sample / db:clean_dev_sample -- local dev-only, safe
+-----------------------------------------------------------------------
+
+Seeds (or removes) a small synthetic dataset for manual click-testing
+against a freshly migrated, empty local database, instead of restoring
+a full production dump every time you just want to poke at a feature.
+No real member PII involved. Creates one auth_user per role (auth_u,
+mbr_mgr, read_only, inactive -- all logins use password Seed@1234, and
+work with a real login, not just the RACK_ENV dev-bypass -- see
+app_maintenance.txt section 8), one member with both a real renewal
+event and a dues payment in their history (for testing anything
+touching the mbr_renewals/payments split -- see
+app/routes/renewal_routes.rb and app/views/m_rnwal_show.erb /
+m_show.erb), and one plain member with no history. All seeded rows use
+an @seed.test email domain, which is how db:clean_dev_sample finds and
+removes exactly those rows (and nothing else) afterward.
+
+db:seed_dev_sample refuses to run if the target database already has
+more than 50 members, on the assumption that's a restored production
+dump rather than an empty dev database -- don't work around this check
+by pointing it at the shared dev database.
+
+    bundle exec rake db:seed_dev_sample
+    bundle exec rake db:clean_dev_sample
+
+Never run either via `heroku run` -- there is no legitimate reason to
+seed or clean fake data on production.
+
+
 NOT for Heroku / production -- local dev-only tasks
 -------------------------------------------------------
 
@@ -240,3 +269,13 @@ mbr 205 intact to login") that only makes sense against a specific
 local dev database's state -- running either of these against
 production would be destructive and is never appropriate. Do not run
 them via `heroku run`.
+
+Also note db:teardown_db's blast radius is broader than "tester
+members": it unconditionally deletes every row from audit_logs,
+payments, logs, members_events, events, members_units, and units --
+not just rows belonging to the tester members it later removes by
+lname. Running it against the shared dev database (e.g. the one
+restored from a production dump per section 1 of app_maintenance.txt)
+would wipe real payment/log/event history, not just test data. Prefer
+db:seed_dev_sample / db:clean_dev_sample (above) for local manual
+testing instead -- it only ever touches rows it created itself.

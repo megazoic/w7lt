@@ -108,9 +108,30 @@ module MemberTracker
       end
     else
       before do
-        #give dev user credentials NOTE there must be an auth_user in the auth_users table with id == 22
-        session[:auth_user_id] = 22
-        session[:auth_user_roles] =['auth_u', 'mbr_mgr', 'read_only']
+        # Dev/test login bypass: log every request in as an 'auth_u'-role account so
+        # routes can be exercised without a real login. Resolved dynamically (rather
+        # than a hardcoded auth_users.id) so this keeps working after the local
+        # database is replaced by a fresh production dump restore, as long as *some*
+        # auth_u account exists in it — set DEV_AUTH_USER_ID to pin a specific one.
+        dev_auth_user_id = ENV['DEV_AUTH_USER_ID']&.to_i
+        dev_auth_user = dev_auth_user_id ? AuthUser[dev_auth_user_id] : nil
+        if dev_auth_user.nil?
+          dev_auth_user_id = DB[:auth_users].join(:roles, id: :role_id)
+            .where(Sequel[:roles][:name] => 'auth_u')
+            .order(Sequel[:auth_users][:id])
+            .get(Sequel[:auth_users][:id])
+          dev_auth_user = dev_auth_user_id ? AuthUser[dev_auth_user_id] : nil
+        end
+        if dev_auth_user.nil?
+          halt 500, "Dev-mode login bypass (RACK_ENV=#{ENV['RACK_ENV'].inspect}) found no " \
+            "usable auth_user account to log in as (DEV_AUTH_USER_ID=#{ENV['DEV_AUTH_USER_ID'].inspect} " \
+            "did not resolve to a real row, and no 'auth_u'-role account exists in this database " \
+            "either). This usually means the database was just restored from a dump, or migrated " \
+            "fresh, without one. Fix: seed an auth_u account (see spec/support/db.rb for the shape), " \
+            "or set DEV_AUTH_USER_ID=<a real auth_users.id> and restart. See app_maintenance.txt."
+        end
+        session[:auth_user_id] = dev_auth_user.id
+        session[:auth_user_roles] = dev_auth_user.get_roles("authenticate")
       end
     end
     before '/a/*' do

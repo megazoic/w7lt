@@ -668,6 +668,28 @@ module MemberTracker
         get '/m/mbr_renewals/show'
         expect(last_response.status).to eq(200)
       end
+
+      it 'routes renewal rows to mbr_renewals and dues-payment rows to payments' do
+        # The route filters both tables to ts: (Date.today - 365)..Date.today, and
+        # Date.today compares as midnight — Time.now would sort just past the upper
+        # bound, so use yesterday to stay safely inside the window.
+        member  = create_member(mbrship_renewal_date: Date.today)
+        renewal = create_mbr_renewal(member: member, ts: Date.today - 1)
+        dues_type_id = DB[:payment_types].where(type: 'Dues').get(:id)
+        payment = create_payment(member: member, payment_type_id: dues_type_id, ts: Date.today - 1)
+
+        get '/m/mbr_renewals/show'
+
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include("/m/mbr_renewals/edit/#{renewal.id}")
+        expect(last_response.body).to include("/m/mbr_renewals/destroy/#{renewal.id}")
+        # Regression guard: this table also lists dues payments (payment_type_id 5)
+        # alongside real mbr_renewals rows. Both used to link through
+        # /m/mbr_renewals/edit|destroy/:id regardless of source table, so a
+        # payment's id was misinterpreted as a mbr_renewals id.
+        expect(last_response.body).to include("/m/payments/edit/#{payment.id}")
+        expect(last_response.body).to include("/m/payments/destroy/#{payment.id}")
+      end
     end
 
     describe 'GET /m/mbr_renewals/new/:id' do

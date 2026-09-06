@@ -318,6 +318,66 @@ namespace :db do
     DB[:mbr_renewals].exclude(id: 1).sql.delete
     DB[:members].where(lname: 'tester').delete
   end
+  desc "Seed a small synthetic dataset (fake members/auth_users/renewals/payments, one of each role and history shape) for local manual testing -- no real PII, safe and disposable. Refuses to run against a database with >50 members, since that almost certainly means a restored production dump, not an empty dev DB."
+  task :seed_dev_sample do
+    require "sequel"
+    require "./app/api.rb"
+    require_relative "spec/support/factories"
+    extend Factories
+
+    member_count = DB[:members].count
+    if member_count > 50
+      abort "Refusing to seed: this database already has #{member_count} members -- " \
+        "that looks like a real/restored dataset, not an empty dev DB. Point " \
+        "DATABASE_URL at a freshly migrated, empty database instead (see " \
+        "app_maintenance.txt for how to create one)."
+    end
+
+    Factories.seed_reference_data
+
+    puts "Seeded logins (password 'Seed@1234' for all):"
+    { 'auth_u' => 'seed_admin@seed.test', 'mbr_mgr' => 'seed_mgr@seed.test',
+      'read_only' => 'seed_viewer@seed.test', 'inactive' => 'seed_inactive@seed.test'
+    }.each do |role_name, email|
+      m = create_member(fname: role_name.capitalize, lname: 'Seeduser', email: email)
+      create_auth_user(member: m, role_name: role_name, password: 'Seed@1234')
+      puts "  #{role_name.ljust(10)} #{email}"
+    end
+
+    # Covers the mbr_renewals/payments split in app/routes/renewal_routes.rb and
+    # app/views/m_rnwal_show.erb, m_show.erb -- a member with both a real renewal
+    # event and a dues payment in their history.
+    mixed = create_member(fname: 'Sample', lname: 'Renewalhistory',
+                           email: 'seed_renewalhistory@seed.test',
+                           mbrship_renewal_date: Date.today + 30)
+    create_mbr_renewal(member: mixed, ts: Date.today - 10,
+      renewal_event_type_id: DB[:renewal_event_types].where(name: 'reminder sent').get(:id))
+    dues_type_id = DB[:payment_types].where(type: 'Dues').get(:id)
+    create_payment(member: mixed, payment_type_id: dues_type_id, ts: Date.today - 5,
+                   payment_amount: 35.0)
+
+    # A plain member with no renewal history, for list/empty-state views.
+    create_member(fname: 'Plain', lname: 'Seedmember', email: 'seed_plain@seed.test')
+
+    puts "Seeded #{DB[:members].where(Sequel.like(:email, '%@seed.test')).count} sample members."
+  end
+  desc "Remove only the synthetic sample data created by db:seed_dev_sample. Safe to run repeatedly; leaves everything else in the database untouched."
+  task :clean_dev_sample do
+    require "sequel"
+    require "./app/api.rb"
+    seed_member_ids = DB[:members].where(Sequel.like(:email, '%@seed.test')).select_map(:id)
+    if seed_member_ids.empty?
+      puts "No seeded sample members found -- nothing to clean."
+      next
+    end
+    # delete in FK dependency order: payments -> mbr_renewals -> logs -> auth_users -> members
+    DB[:payments].where(mbr_id: seed_member_ids).delete
+    DB[:mbr_renewals].where(mbr_id: seed_member_ids).delete
+    DB[:logs].where(mbr_id: seed_member_ids).delete
+    DB[:auth_users].where(mbr_id: seed_member_ids).delete
+    DB[:members].where(id: seed_member_ids).delete
+    puts "Removed #{seed_member_ids.length} sample members and their associated records."
+  end
   desc "Reading jotform data"
   task :get_jf_data do
     require "sequel"

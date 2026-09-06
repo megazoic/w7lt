@@ -41,6 +41,21 @@ module MemberTracker
         expect(last_response.status).to eq(302)
         expect(last_response.location).to include('/r/member/list')
       end
+
+      it 'shows edit and delete links for renewal and dues-payment history rows, routed by type' do
+        member  = create_member(fname: 'Carol', lname: 'Renewalcheck', mbrship_renewal_date: Date.today)
+        renewal = create_mbr_renewal(member: member)
+        dues_type_id = DB[:payment_types].where(type: 'Dues').get(:id)
+        payment = create_payment(member: member, payment_type_id: dues_type_id)
+
+        get "/r/member/show/#{member.id}"
+
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include("/m/mbr_renewals/edit/#{renewal.id}")
+        expect(last_response.body).to include("/m/mbr_renewals/destroy/#{renewal.id}")
+        expect(last_response.body).to include("/m/payments/edit/#{payment.id}")
+        expect(last_response.body).to include("/m/payments/destroy/#{payment.id}")
+      end
     end
 
     describe 'GET /r/member/mbr_survey' do
