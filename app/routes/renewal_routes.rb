@@ -25,8 +25,12 @@ module MemberTracker
           end
         end
         #get data from table mbr_renewals and display
-        mrs = DB[:mbr_renewals].where(ts: (Date.today - 365)..(Date.today)).order(:ts).all
-        mbr_dues_payments = DB[:payments].select(:id, :ts, :a_user_id, :mbr_id).where(payment_type_id: 5, ts: (Date.today - 365)..(Date.today)).order(:ts).all
+        # Upper bound must be "now", not Date.today (which casts to midnight) --
+        # otherwise anything recorded today, before midnight, is excluded until
+        # the calendar date rolls over.
+        window = (Date.today - 365)..DateTime.now
+        mrs = DB[:mbr_renewals].where(ts: window).order(:ts).all
+        mbr_dues_payments = DB[:payments].select(:id, :ts, :a_user_id, :mbr_id).where(payment_type_id: 5, ts: window).order(:ts).all
 
         # Preload all members and auth_users needed by both loops in one round-trip each
         all_mbr_ids  = (mrs.map { |r| r[:mbr_id] } + mbr_dues_payments.map { |r| r[:mbr_id] }).uniq

@@ -670,9 +670,6 @@ module MemberTracker
       end
 
       it 'routes renewal rows to mbr_renewals and dues-payment rows to payments' do
-        # The route filters both tables to ts: (Date.today - 365)..Date.today, and
-        # Date.today compares as midnight — Time.now would sort just past the upper
-        # bound, so use yesterday to stay safely inside the window.
         member  = create_member(mbrship_renewal_date: Date.today)
         renewal = create_mbr_renewal(member: member, ts: Date.today - 1)
         dues_type_id = DB[:payment_types].where(type: 'Dues').get(:id)
@@ -689,6 +686,23 @@ module MemberTracker
         # payment's id was misinterpreted as a mbr_renewals id.
         expect(last_response.body).to include("/m/payments/edit/#{payment.id}")
         expect(last_response.body).to include("/m/payments/destroy/#{payment.id}")
+      end
+
+      it 'includes a renewal event and a dues payment recorded earlier today' do
+        # Regression guard: the date window used to be (Date.today - 365)..Date.today,
+        # and Date.today casts to midnight, so anything recorded today (after
+        # midnight) sorted past the upper bound and was excluded until the calendar
+        # date rolled over — even though it showed up immediately on /m/payments/show.
+        member  = create_member(mbrship_renewal_date: Date.today)
+        renewal = create_mbr_renewal(member: member, ts: Time.now)
+        dues_type_id = DB[:payment_types].where(type: 'Dues').get(:id)
+        payment = create_payment(member: member, payment_type_id: dues_type_id, ts: Time.now)
+
+        get '/m/mbr_renewals/show'
+
+        expect(last_response.status).to eq(200)
+        expect(last_response.body).to include("/m/mbr_renewals/edit/#{renewal.id}")
+        expect(last_response.body).to include("/m/payments/edit/#{payment.id}")
       end
     end
 
