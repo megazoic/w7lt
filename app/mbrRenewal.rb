@@ -36,25 +36,6 @@ module MemberTracker
       end
       mbrs_to_send_2nd_notice
     end
-    def MbrRenewal.getRenewRangeStart(auth_user_id)
-      #return the date of latest entry that corresponds to latest log with action id = 'mbr_renew_check'
-      #OLD-->either a reminder was sent or a missing email discovered * RENEWAL_WINDOW (weeks)<--OLD
-      #look up last mbr_renew_check in log
-      latest_renew_check = DB.from(:logs).where(action_id: Action.get_action_id("mbr_renew_check")).reverse_order(:ts).first
-      date = Date.parse(latest_renew_check[:ts].to_s)
-      #rs_id = RenewalEventType.getID("1st reminder sent")
-      #no_eml = RenewalEventType.getID("missing email")
-      #latest_hash = DB.from(:mbr_renewals).where(renewal_event_type_id: [rs_id, no_eml]).reverse_order(:ts).first
-      #date = Date.parse(latest_hash[:ts].to_s)
-      #catch entry that is same as today (i.e. already checked today)
-      if date > Date.today
-        return "error"
-      elsif date == Date.today
-        return "wait"
-      end
-
-      date - (365 - RENEWAL_WINDOW)
-    end
     def MbrRenewal.getNewMbrshipRenewalDate(mbr_id, mbr_type)
       renewal_date = nil
       if ['lifetime', 'honorary'].include?(mbr_type)
@@ -77,54 +58,6 @@ module MemberTracker
         renewal_date = DateTime.now
       end
       renewal_date
-    end
-    def MbrRenewal.findAndPurgeFamily(mbrs2rnw_hash)
-      purged_hash = {}
-      mbrs2rnw_hash.each do |mbr_id_k, mbr_data|
-        if Member[mbr_id_k].mbr_type != 'family'
-          purged_hash[mbr_id_k] = mbr_data
-        else
-          if Member[mbr_id_k].units.empty?
-            return "error mbr #{mbr_id_k}, should have at least a family unit, no unit found"
-          end
-          # Map of unit_id => [mbr_id, ...] for each family unit this member belongs to
-          mbrs2purge = {}
-          Member[mbr_id_k].units.each do |u|
-            next unless u.unit_type_id == UnitType.getID("family")
-            if mbrs2purge.key?(u.id)
-              unless mbrs2purge[u.id].include?(mbr_id_k)
-                return "error mbr #{mbr_id_k} missing from existing family unit #{u.id}"
-              end
-            else
-              mbrs2purge[u.id] = u.members.map(&:id)
-            end
-          end
-          if mbrs2purge.empty?
-            return "error mbr #{mbr_id_k} should have family unit, no family unit found"
-          end
-          mbrs2purge.each do |u_id, mbr_ids|
-            mbr_with_latest_dues = nil
-            latest_dues_ts = nil
-            mbr_ids.each do |mbr_id|
-              ts = Payment.findLatestDues(mbr_id, "Dues")
-              next if ts.nil?
-              if latest_dues_ts.nil? || ts > latest_dues_ts
-                latest_dues_ts = ts
-                mbr_with_latest_dues = mbr_id
-              end
-            end
-            if mbr_with_latest_dues.nil?
-              return "error could not find any dues payments for unit #{u_id}"
-            end
-            purged_hash[mbr_with_latest_dues] = mbrs2rnw_hash.fetch(mbr_with_latest_dues) do
-              m = Member[mbr_with_latest_dues]
-              { fname: m.fname, lname: m.lname, callsign: m.callsign,
-                email: m.email, mbr_type: m.mbr_type }
-            end
-          end
-        end
-      end
-      purged_hash
     end
   end
 end

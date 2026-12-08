@@ -284,23 +284,26 @@ The header lists how many renewal checks have run, the date of the last
 one, and any stretch of more than 30 days between checks. For each
 member it prints renewal/halt/active/contacts, family unit mates, the
 latest dues payment, and hints about why the check missed them:
-  - no dues payment on record: the check finds members only through
-    their latest dues payment, so a renewal date set any other way
-    (member edit, renewal form, import) is invisible to it
-  - renewed early: paid a few days or weeks before the anniversary;
-    the check that saw the payment dropped the member as already
-    renewed, and the renewal-date search that should catch them later
-    never matches anyone (see note below)
+  - halted, or contacts at 2+: the check skips these on purpose
+  - not reached yet: no check has run since the member became due
+    (14 days before expiration)
   - mbrship_renewal_active = true: the check did report the member but
     no renewal record was entered; each member is reported only once
-  - not reached yet: no check has run since the member became due
-  - halted, or contacts at 2+: the check skips these on purpose
+  - no dues payment on record / renewed early / renewal date doesn't
+    match the payment: causes of misses by the pre-Dec-2026 check
+    (see below)
 
-Note (2026-12): the renewal-date half of renewal_find_result in
-app/routes/admin_routes.rb compares the boolean mbrship_renewal_halt
-to 0, which is never true in Ruby, so that half has never returned
-anyone since it was written in 2022. Until that's fixed, the check sees
-only members found through their latest dues payment.
+How the renewal check works (rewritten Dec 2026, app/services/renewal_check.rb):
+it reports every member whose expiration (renewal date + 1 year) falls
+after the last check + 14 days and on or before today + 14 days, so each
+member is reported once, about two weeks before expiring, no matter how
+far apart checks are run. Halted members, members with 2+ contacts, and
+honorary/lifetime members are skipped; a family unit gets one entry. The
+check never changes renewal dates. Before the rewrite it found members
+only through their latest dues payment (the renewal-date search compared
+a boolean to 0 and never matched), which is what the "pre-Dec-2026"
+hints above refer to. The rewrite does not go back for members that
+older check missed -- use this report to find and handle them by hand.
 
 The output includes member names. Share only member ids when asking
 for help with it.

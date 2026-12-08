@@ -4,87 +4,24 @@ module MemberTracker
 
       app.helpers do
         def renewal_find_result
-          start_date = MbrRenewal.getRenewRangeStart(session[:auth_user_id])
-          if start_date == "error"
-            return JSON.generate("bad date range")
-          elsif start_date == "wait"
-            return JSON.generate("already checked today")
+          r = RenewalCheck.run(session[:auth_user_id])
+          case r.status
+          when :error then JSON.generate("bad date range")
+          when :wait  then JSON.generate("already checked today")
+          else
+            JSON.pretty_generate(
+              "expiring_from"    => (r.expiring_after + 1).to_s,
+              "expiring_through" => r.expiring_through.to_s,
+              "count"            => r.entries.size,
+              "next_step"        => "Send each member below a renewal reminder, then add a " \
+                                    "'1st reminder sent' renewal record for them. Members with " \
+                                    "missing_email true have had a 'missing email' record added " \
+                                    "automatically (from the admin link only).",
+              "members"          => r.entries.map { |e|
+                e.merge(mbrship_renewal_date: e[:mbrship_renewal_date].to_s, expires_on: e[:expires_on].to_s)
+              }
+            )
           end
-          end_date = Date.today.prev_year + MbrRenewal::RENEWAL_WINDOW
-          mbrs = DB[:members]
-          update_mbrship_renewal_date = []
-          pmts_in_range = Payment.where(payment_type_id: 5, ts: start_date..end_date)
-          mbrRenwls_in_range = Member.where(mbrship_renewal_date: start_date..end_date)
-          mbrs2renw_pmt = {}
-          mbrs2renw_mbrRnwl = {}
-          pmt_mbr_ids = pmts_in_range.map { |p| p[:mbr_id] }.uniq
-          pmt_members = Member.where(id: pmt_mbr_ids).all.each_with_object({}) { |m, h| h[m.id] = m }
-          dues_by_mbr = Payment.where(mbr_id: pmt_mbr_ids, payment_type_id: 5)
-                               .select(:mbr_id, :ts).all
-                               .group_by { |p| p[:mbr_id] }
-          pmts_in_range.each do |p|
-            mbr_dues = dues_by_mbr[p[:mbr_id]] || []
-            next if mbr_dues.any? { |mp| mp[:ts] > p[:ts] }
-            m = pmt_members[p[:mbr_id]]
-            mbrs2renw_pmt[m.id] = { fname: m.fname, lname: m.lname,
-              callsign: m.callsign, email: m.email, pay_date: p[:ts] }
-          end
-          mbrs2renw_pmt.delete_if { |k, _|
-            m = pmt_members[k]
-            m.mbrship_renewal_halt == true || m.mbrship_renewal_contacts >= 2 }
-          mbrRenwls_in_range.each do |mr|
-            if (mr[:mbrship_renewal_halt] == 0) && (mr[:mbrship_renewal_contacts] < 2)
-              mbrs2renw_mbrRnwl[mr[:id]] = { fname: mr[:fname], lname: mr[:lname],
-                callsign: mr[:callsign], email: mr[:email], mbr_type: mr[:mbr_type] }
-            end
-          end
-          mbrs2renw_mbrRnwl = MbrRenewal.findAndPurgeFamily(mbrs2renw_mbrRnwl)
-          mbrs2renw_all = mbrs2renw_mbrRnwl.merge(mbrs2renw_pmt)
-          pmt_arry_ids = []
-          mbrs2renw_pmt.each {|k,v| pmt_arry_ids << k}
-          mbrRnwl_arry_ids = []
-          mbrs2renw_mbrRnwl.each {|k,v| mbrRnwl_arry_ids << k}
-          diff_pmt_arry_ids = pmt_arry_ids - mbrRnwl_arry_ids
-          diff_mbrRnwl_arry_ids = mbrRnwl_arry_ids - pmt_arry_ids
-          send_reminder = pmt_arry_ids & mbrRnwl_arry_ids
-          all_latr_pmts = Payment.where(ts: end_date..Date.today, payment_type_id: 5).select(:mbr_id, :ts)
-          all_latr_pmts.each {|lp|
-            if diff_mbrRnwl_arry_ids.include?(lp[:mbr_id])
-              update_mbrship_renewal_date << lp
-              diff_mbrRnwl_arry_ids.delete(lp[:mbr_id])
-            end
-          }
-          send_reminder.concat(diff_mbrRnwl_arry_ids)
-          diff_pmt_arry_ids.each {|dp|
-            if Date.parse(Member[dp].mbrship_renewal_date.to_s) > end_date
-              diff_pmt_arry_ids.delete(dp)
-            end
-          }
-          send_reminder.concat(diff_pmt_arry_ids)
-          update_mbrship_renewal_date.concat(diff_pmt_arry_ids)
-          if !update_mbrship_renewal_date.empty?
-            update_mbrship_renewal_date.each {|mbr_id|
-              mbrs.where(id: mbr_id).update(mbrship_renewal_date: mbrs2renw_all[mbr_id][:pay_date])
-            }
-          end
-          missing_email = []
-          send_reminders_out = ["remember to enter reminder sent or missing email in mbr_renewals table"]
-          send_reminder.each{|mbr_id|
-            mbrs.where(id: mbr_id).update(mbrship_renewal_active: true)
-            send_reminders_out << mbrs2renw_all[mbr_id]
-            if mbrs2renw_all[mbr_id][:email][0] == 'NA'
-              missing_email << mbr_id
-            end
-          }
-          if !missing_email.empty?
-            missing_email.each do |mbr_id|
-              MbrRenewal.create(a_user_id: session[:auth_user_id], mbr_id: mbr_id, renewal_event_type_id: RenewalEventType.getID('missing email'),
-              notes: 'automated entry', ts: DateTime.now)
-            end
-          end
-          l = Log.new(a_user_id: session[:auth_user_id], ts: Time.now, action_id: Action.get_action_id("mbr_renew_check"))
-          l.save
-          send_reminders_out[1].nil? ? JSON.generate("empty search") : JSON.generate(send_reminders_out)
         end
 
         def renewal_2nd_notice_result

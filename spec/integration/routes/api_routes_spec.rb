@@ -24,8 +24,27 @@ module MemberTracker
         ENV['MBRRENEW_SECRET'] = 'test_renew_secret'
         get '/api/mbr_renewal/find/test_renew_secret'
         expect(last_response.status).to eq(200)
-        # seeded mbr_renew_check log has ts=today so getRenewRangeStart returns "wait"
+        # seeded mbr_renew_check log has ts=today so RenewalCheck returns :wait
         expect(JSON.parse(last_response.body)).to eq('already checked today')
+      ensure
+        ENV.delete('MBRRENEW_SECRET')
+      end
+
+      it 'lists members coming due since the last check' do
+        ENV['MBRRENEW_SECRET'] = 'test_renew_secret'
+        check_action = DB[:actions].where(type: 'mbr_renew_check').get(:id)
+        DB[:logs].where(action_id: check_action).delete
+        create_log(mbr_id: DB[:auth_users].where(id: 22).get(:mbr_id), action_id: check_action,
+                   ts: (Date.today - 10).to_time)
+        member = create_member(mbr_type: 'full', mbrship_renewal_date: (Date.today + 7).prev_year.to_time)
+
+        get '/api/mbr_renewal/find/test_renew_secret'
+        body = JSON.parse(last_response.body)
+        expect(body['expiring_from']).to eq((Date.today + 5).to_s)
+        expect(body['expiring_through']).to eq((Date.today + 14).to_s)
+        entry = body['members'].find { |m| m['mbr_id'] == member.id }
+        expect(entry).to include('expires_on' => (Date.today + 7).to_s, 'missing_email' => false,
+                                 'family_mbr_ids' => [])
       ensure
         ENV.delete('MBRRENEW_SECRET')
       end

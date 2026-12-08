@@ -97,13 +97,22 @@ module MemberTracker
       it 'flags a renewal date that does not match the latest dues payment' do
         member = expired_member
         dues_payment(member, on: member.mbrship_renewal_date.to_date - 200)
-        expect(row_for(member).hints.join).to include('the date was set some other way')
+        expect(row_for(member).hints.join).to include('set some other way')
       end
 
       it 'flags a member the check reported but nobody followed up' do
         member = expired_member(mbrship_renewal_active: true)
         dues_payment(member, on: member.mbrship_renewal_date.to_date)
         expect(row_for(member).hints.join).to include('mbrship_renewal_active = true')
+      end
+
+      it 'says "not reached yet" when no check has run since the member came due' do
+        action_id = DB[:actions].where(type: 'mbr_renew_check').get(:id)
+        DB[:logs].where(action_id: action_id).delete
+        create_log(mbr_id: DB[:auth_users].where(id: 22).get(:mbr_id), action_id: action_id,
+                   ts: (today - 100).to_time)
+        member = expired_member(days_ago: 10)
+        expect(row_for(member).hints.join).to include('not reached yet')
       end
 
       it 'flags a member who paid a little before the anniversary' do
