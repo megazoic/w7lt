@@ -261,7 +261,9 @@ function validateMbrCountForm(){
 	}
 }
 function validateMbrPayForm(){
-	var halfpmt = $("half_pmt").checked
+	// the half_pmt checkbox was removed from m_pay.erb in 2022; reading it threw
+	// and made the browser submit without any validation or confirmation
+	var halfpmt = false;
 	var old_mbr_type = $("old_mbr_type").value;
 	var pay_mthd = $("payment_method_field");
 	var pmText = pay_mthd.options[pay_mthd.selectedIndex].text;

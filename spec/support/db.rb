@@ -4,7 +4,11 @@ RSpec.configure do |c|
   c.include Factories, :db
 
   c.around(:example, :db) do |example|
-    DB.transaction(rollback: :always) { example.run }
+    # auto_savepoint: a DB.transaction opened by app code inside an example becomes a
+    # savepoint, so a failure or Sequel::Rollback there undoes only the app's work,
+    # just as it would in production, instead of being swallowed by this outer
+    # transaction or leaving it aborted.
+    DB.transaction(rollback: :always, auto_savepoint: true) { example.run }
   end
 
   c.before(:suite) do

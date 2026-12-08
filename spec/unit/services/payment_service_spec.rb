@@ -99,6 +99,83 @@ module MemberTracker
         end
       end
 
+      context 'missing payment type or method' do
+        let(:old_date) { DateTime.now - 400 }
+
+        it 'rejects a dues payment with no payment method without touching the member' do
+          member = create_member(mbr_type: 'full', mbrship_renewal_date: old_date)
+          before = Member[member.id].values.slice(:mbr_type, :mbrship_renewal_date)
+          params = dues_params(member, "mbr_type_old" => "full", "payment_method" => "")
+          result = PaymentService.call(params, auth_uid)
+          expect(result.ok?).to be false
+          expect(result.redirect_path).to eq("/m/payment/new/#{member.id}")
+          expect(result.message).to include('payment method')
+          expect(DB[:payments].where(mbr_id: member.id).count).to eq(0)
+          expect(Member[member.id].values.slice(:mbr_type, :mbrship_renewal_date)).to eq(before)
+        end
+
+        it 'rejects a payment with no payment type' do
+          member = create_member
+          result = PaymentService.call(dues_params(member, "payment_type" => ""), auth_uid)
+          expect(result.ok?).to be false
+          expect(DB[:payments].where(mbr_id: member.id).count).to eq(0)
+        end
+
+        it 'rejects a payment method id that does not exist' do
+          member = create_member
+          result = PaymentService.call(donation_params(member, "payment_method" => "999999"), auth_uid)
+          expect(result.ok?).to be false
+          expect(DB[:payments].where(mbr_id: member.id).count).to eq(0)
+        end
+      end
+
+      context 'family dues payment — returning family' do
+        let(:old_date) { DateTime.now - 400 }
+
+        def family_of_three
+          ut_id = DB[:unit_types].where(type: 'family').get(:id) || create_unit_type(type: 'family').id
+          unit = create_unit(unit_type: UnitType[ut_id])
+          payer, spouse, child = 3.times.map do
+            create_member(mbr_type: 'family', mbrship_renewal_date: old_date)
+          end
+          [payer, spouse, child].each { |m| unit.add_member(Member[m.id]) }
+          [payer, spouse, child]
+        end
+
+        def family_dues_params(payer)
+          dues_params(payer, "mbr_type" => "family", "mbr_type_old" => "family")
+        end
+
+        it 'gives every family member the same new renewal date' do
+          payer, spouse, child = family_of_three
+          result = PaymentService.call(family_dues_params(payer), auth_uid)
+          expect(result.ok?).to be true
+          dates = [payer, spouse, child].map { |m| Member[m.id].mbrship_renewal_date }
+          expect(dates.uniq.size).to eq(1)
+          expect(dates.first.to_time).to be > old_date.to_time
+        end
+
+        # Regression: production incident 2026-12-07. The payer's renewal date was
+        # written before the transaction, so when the payment insert failed the payer
+        # stayed "Current" with no payment and the rest of the family stayed expired.
+        it 'leaves every member untouched when saving the payment fails' do
+          payer, spouse, child = family_of_three
+          ids = [payer, spouse, child].map(&:id)
+          before = ids.map { |id| Member[id].values.slice(:mbr_type, :mbrship_renewal_date,
+                                                          :mbrship_renewal_active, :mbrship_renewal_contacts) }
+          allow_any_instance_of(Payment).to receive(:save).and_raise(Sequel::DatabaseError, 'simulated failure')
+
+          result = PaymentService.call(family_dues_params(payer), auth_uid)
+
+          expect(result.ok?).to be false
+          after = ids.map { |id| Member[id].values.slice(:mbr_type, :mbrship_renewal_date,
+                                                         :mbrship_renewal_active, :mbrship_renewal_contacts) }
+          expect(after).to eq(before)
+          expect(DB[:audit_logs].where(mbr_id: ids).count).to eq(0)
+          expect(DB[:payments].where(mbr_id: ids).count).to eq(0)
+        end
+      end
+
       context 'non-renewal followup auto-completion on dues payment' do
         it 'marks an open non_renew_followup action as completed' do
           member = create_member

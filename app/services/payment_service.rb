@@ -25,27 +25,38 @@ module MemberTracker
     end
 
     def call
-      handle_callme
+      invalid = validate_required_params
+      return invalid if invalid
 
-      if dues?
-        early = prepare_dues
-        return early if early
-      else
-        prepare_donation
-      end
-
-      pay = Payment.new(
-        mbr_id:            @p["mbr_id"],
-        a_user_id:         @uid,
-        payment_type_id:   @p["payment_type"],
-        payment_method_id: @p["payment_method"],
-        payment_amount:    @pay_amt,
-        ts:                Time.now
-      )
-
+      # Everything below runs in one transaction. prepare_dues writes to the paying
+      # member (new renewal date, mbr_type) and handle_family_split can change other
+      # members and units, so those writes must roll back with the payment if anything
+      # later fails. Otherwise the paying member ends up "Current" with no payment and
+      # the rest of the family is never updated.
+      early    = nil
       conflict = nil
       begin
         DB.transaction do
+          handle_callme
+
+          if dues?
+            early = prepare_dues
+            # Early-exit results commit on purpose: they write nothing to the member,
+            # or (handle_family_split's "already paid") only a log of the attempt.
+            next if early
+          else
+            prepare_donation
+          end
+
+          pay = Payment.new(
+            mbr_id:            @p["mbr_id"],
+            a_user_id:         @uid,
+            payment_type_id:   @p["payment_type"],
+            payment_method_id: @p["payment_method"],
+            payment_amount:    @pay_amt,
+            ts:                Time.now
+          )
+
           if dues?
             begin
               persist_dues
@@ -56,6 +67,7 @@ module MemberTracker
           end
           finalize_logs(pay)
         end
+        return early if early
         return conflict if conflict
         Result.new(true, '/m/payments/show', 'Payment was successfully recorded')
       rescue StandardError => e
@@ -86,7 +98,22 @@ module MemberTracker
       @pay_amt                = nil
     end
 
-    # ── Pre-transaction setup ────────────────────────────────────────────────
+    # ── Validation ───────────────────────────────────────────────────────────
+
+    # Checked before anything is written. The browser form validates these too,
+    # but that check has been bypassed before (a JS error made the browser submit
+    # the form anyway), so the server must not rely on it.
+    def validate_required_params
+      type_id   = @p["payment_type"].to_s.strip
+      method_id = @p["payment_method"].to_s.strip
+      if type_id.empty? || method_id.empty? || PaymentType[type_id.to_i].nil? || PaymentMethod[method_id.to_i].nil?
+        return Result.new(false, "/m/payment/new/#{@p["mbr_id"]}",
+          "Payment NOT recorded: please select a payment type and payment method")
+      end
+      nil
+    end
+
+    # ── Setup (runs inside the transaction in #call) ─────────────────────────
 
     def handle_callme
       return unless /leader\?\s+Yes/.match(@aug)
