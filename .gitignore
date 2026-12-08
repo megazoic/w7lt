@@ -22,6 +22,8 @@ design/*
 CLAUDE.md
 Claude_running_text.rtf
 app_maintenance.txt
+.ignore
+
 #config file
 .bundle
 
