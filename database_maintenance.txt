@@ -258,6 +258,54 @@ Never run either via `heroku run` -- there is no legitimate reason to
 seed or clean fake data on production.
 
 
+13. mbr:find_missed_renewals[since,days_before,days_after] -- READ-ONLY, safe anytime
+---------------------------------------------------------------------------------------
+
+Lists members whose membership has expired (renewal date + 1 year is
+not after today, the same test the member page uses for Current / Not
+Current) but who have no mbr_renewals record -- their own, or anyone's
+in the same family unit -- from days_before days before to days_after
+days after the expiration date. Those are members the renewal check
+(/a/mbr_renewal/1st_notice or the API equivalent) most likely never
+reported. Honorary and lifetime members are skipped.
+
+All arguments are optional:
+  since        earliest expiration date to look at, YYYY-MM-DD
+               (default: 2 years ago)
+  days_before  default 30
+  days_after   default 90
+
+    bundle exec rake mbr:find_missed_renewals
+    bundle exec rake "mbr:find_missed_renewals[2025-01-01,30,90]"
+    heroku run rake mbr:find_missed_renewals -a w7lt
+    heroku run "rake mbr:find_missed_renewals[2025-01-01,30,90]" -a w7lt
+
+The header lists how many renewal checks have run, the date of the last
+one, and any stretch of more than 30 days between checks. For each
+member it prints renewal/halt/active/contacts, family unit mates, the
+latest dues payment, and hints about why the check missed them:
+  - no dues payment on record: the check finds members only through
+    their latest dues payment, so a renewal date set any other way
+    (member edit, renewal form, import) is invisible to it
+  - renewed early: paid a few days or weeks before the anniversary;
+    the check that saw the payment dropped the member as already
+    renewed, and the renewal-date search that should catch them later
+    never matches anyone (see note below)
+  - mbrship_renewal_active = true: the check did report the member but
+    no renewal record was entered; each member is reported only once
+  - not reached yet: no check has run since the member became due
+  - halted, or contacts at 2+: the check skips these on purpose
+
+Note (2026-12): the renewal-date half of renewal_find_result in
+app/routes/admin_routes.rb compares the boolean mbrship_renewal_halt
+to 0, which is never true in Ruby, so that half has never returned
+anyone since it was written in 2022. Until that's fixed, the check sees
+only members found through their latest dues payment.
+
+The output includes member names. Share only member ids when asking
+for help with it.
+
+
 NOT for Heroku / production -- local dev-only tasks
 -------------------------------------------------------
 

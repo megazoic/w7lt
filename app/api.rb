@@ -29,6 +29,7 @@ require_relative 'routes/followup_routes'
 require_relative 'routes/admin_routes'
 require_relative 'routes/member_routes'
 require_relative 'services/payment_service'
+require_relative 'services/missed_renewal_report'
 
 module MemberTracker
   PER_PAGE = 25

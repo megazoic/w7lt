@@ -242,6 +242,56 @@ namespace :mbr do
     puts "     ON DELETE NO ACTION, so this will simply fail with a clear error"
     puts "     naming the constraint if anything above was missed."
   end
+
+  desc "READ-ONLY: list expired members with no renewal record near their expiration date (missed by the renewal check), with hints why"
+  task :find_missed_renewals, [:since, :days_before, :days_after] do |_t, args|
+    require "sequel"
+    require "./app/api.rb"
+
+    begin
+      since = args[:since].to_s.strip.empty? ? nil : Date.parse(args[:since])
+    rescue Date::Error
+      abort "Bad date #{args[:since].inspect}. Usage: rake \"mbr:find_missed_renewals[YYYY-MM-DD,days_before,days_after]\""
+    end
+    opts = { since: since }
+    opts[:days_before] = Integer(args[:days_before]) unless args[:days_before].to_s.strip.empty?
+    opts[:days_after]  = Integer(args[:days_after])  unless args[:days_after].to_s.strip.empty?
+    report = MemberTracker::MissedRenewalReport.new(**opts)
+
+    puts "=" * 70
+    puts "Expired members with no mbr_renewals record (theirs or a family-unit mate's)"
+    puts "from #{report.days_before} days before to #{report.days_after} days after the expiration date."
+    puts "Expiration = renewal date + 1 year; only expirations from #{report.since} to #{report.today}."
+    puts "Honorary and lifetime members are skipped."
+    puts "=" * 70
+    puts "Renewal check runs: #{report.renewal_check_dates.size} in total, last on #{report.last_check_date || 'never'}"
+    gaps = report.check_gaps
+    if gaps.empty?
+      puts "  no stretch of more than 30 days without a check since #{report.since}"
+    else
+      puts "  stretches of more than 30 days without a check (these delay reminders but don't by themselves skip anyone):"
+      gaps.each { |a, b, d| puts "    #{a} -> #{b || 'today'}  (#{d} days)" }
+    end
+    puts "=" * 70
+
+    rows = report.rows
+    if rows.empty?
+      puts "None found."
+    else
+      rows.each do |r|
+        m = r.member
+        puts "Member id=#{m[:id]}  #{m[:fname]} #{m[:lname]}  callsign=#{m[:callsign].inspect}  mbr_type=#{m[:mbr_type]}"
+        puts "  renewal_date=#{m[:mbrship_renewal_date].to_date}  expired=#{r.expires_on} (#{(report.today - r.expires_on).to_i} days ago)"
+        puts "  halt=#{m[:mbrship_renewal_halt]}  active=#{m[:mbrship_renewal_active]}  contacts=#{m[:mbrship_renewal_contacts]}"
+        puts "  family unit mates: #{r.family_mbr_ids.empty? ? 'none' : r.family_mbr_ids.join(', ')}"
+        puts "  latest dues payment: #{r.latest_dues ? "#{r.latest_dues.to_date} by member ##{r.latest_dues_mbr_id}" : 'none'}"
+        r.hints.each { |h| puts "  - #{h}" }
+        puts "-" * 70
+      end
+      puts "#{rows.size} member(s) found."
+    end
+    puts "This is a read-only report -- no records were changed."
+  end
 end
 
 namespace :db do
