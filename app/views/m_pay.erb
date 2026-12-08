@@ -58,7 +58,8 @@
     <% if @mbr_pay[:mbr_type] == 'family' %>
     <div class="text-sm text-gray-700 bg-yellow-50 border border-yellow-200 rounded p-2">
       <p><%= @mbr_family.join(', ') %> — membership will also be renewed unless this renewal is non-family type.</p>
-      <p class="mt-1 text-xs text-gray-500">If dues payment is for non-family type, this member will be removed from the family unit and no other members will have a membership renewal.</p>
+      <p class="mt-1 text-xs text-gray-500">If dues payment is for non-family type, this member will be removed from the family unit and no other members will have a membership renewal.
+        Exception: lifetime or honorary applies to everyone in the family unit, at any time.</p>
     </div>
     <% end %>
 

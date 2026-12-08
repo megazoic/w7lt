@@ -223,7 +223,11 @@ module MemberTracker
       @log_pay.unit_id  = u.id
       @log_unit.unit_id = u.id
 
-      if (Date.today.prev_year..Date.today).cover?(@ach["mbrship_renewal_date"][0].to_date)
+      # The "already paid" rule stops a current family member paying dues twice.
+      # An upgrade to honorary/lifetime isn't a dues renewal, so it is allowed at
+      # any time and, like for an expired family, applies to the whole unit.
+      upgrade = ['honorary', 'lifetime'].include?(@p["mbr_type"])
+      if !upgrade && (Date.today.prev_year..Date.today).cover?(@ach["mbrship_renewal_date"][0].to_date)
         @aug << "\n" unless @aug.empty?
         if u.members.length < 3
           @aug << "\n****member currently paid up is trying to pay again*****\nRecord NOT updated"
@@ -245,22 +249,12 @@ module MemberTracker
             unit_id: @mbr_family_unit_id, mbr_id: @p["mbr_id"])
           u.members.each do |m2|
             next if m2.id == @p["mbr_id"].to_i
-            mc = Member[m2.id]
-            if ['honorary', 'lifetime'].include?(@p["mbr_type"])
-              mc.mbr_type = @p["mbr_type"]
-              mc.mbrship_renewal_date = DateTime.new(2100, 1, 1)
-            else
-              mc.mbr_type = 'none'
-            end
-            mc.save
-            @auditlog_hash["mbr_type2"] = build_al("mbr_type", "family", mc.mbr_type, mbr_id: m2.id)
+            convert_other_family_member(m2.id, upgrade ? @p["mbr_type"] : 'none')
           end
-        elsif ['honorary', 'lifetime'].include?(@p["mbr_type"])
+        elsif upgrade
           u.members.each do |m2|
-            mc = Member[m2.id]
-            mc.mbr_type = @p["mbr_type"]
-            mc.mbrship_renewal_date = DateTime.new(2100, 1, 1)
-            mc.save
+            next if m2.id == @p["mbr_id"].to_i
+            convert_other_family_member(m2.id, @p["mbr_type"])
           end
         end
         @ach["fam_unit_active"] = [u.active, 0]
@@ -278,6 +272,22 @@ module MemberTracker
         @log_unit.notes << "unit id: #{u.id} active status has gone from #{@ach["fam_unit_active"][0]} to 0"
       end
       nil
+    end
+
+    # Changes another member of the payer's family unit to new_type ('none', or
+    # 'honorary'/'lifetime' with a 2100-01-01 renewal date), with audit logs for
+    # every column changed so deleting this payment rolls it back.
+    def convert_other_family_member(mbr_id, new_type)
+      mc = Member[mbr_id]
+      @auditlog_hash["#{mc.id}_fam_mbr_type"] = build_al("mbr_type", mc.mbr_type, new_type, mbr_id: mc.id)
+      mc.mbr_type = new_type
+      if ['honorary', 'lifetime'].include?(new_type)
+        old_date = mc.mbrship_renewal_date
+        mc.mbrship_renewal_date = DateTime.new(2100, 1, 1)
+        @auditlog_hash["#{mc.id}_fam_renewal_date"] = build_al("mbrship_renewal_date",
+          old_date.nil? ? 'nil' : old_date.to_s, mc.mbrship_renewal_date.to_s, mbr_id: mc.id)
+      end
+      mc.save
     end
 
     def prepare_donation

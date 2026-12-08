@@ -176,6 +176,71 @@ module MemberTracker
         end
       end
 
+      context 'upgrade to lifetime from a family unit' do
+        let(:current_date) { DateTime.now - 330 } # renewed 330 days ago: still current
+        let(:expired_date) { DateTime.now - 400 }
+
+        def family_unit(*members)
+          ut_id = DB[:unit_types].where(type: 'family').get(:id) || create_unit_type(type: 'family').id
+          unit = create_unit(unit_type: UnitType[ut_id], name: 'Test family')
+          members.each { |m| unit.add_member(Member[m.id]) }
+          unit
+        end
+
+        def family_members(n, renewal_date)
+          n.times.map { create_member(mbr_type: 'family', mbrship_renewal_date: renewal_date) }
+        end
+
+        def pay_as(member, type)
+          PaymentService.call(dues_params(member, "mbr_type" => type, "mbr_type_old" => "family"), auth_uid)
+        end
+
+        it 'goes through for a current family of 2, making both members lifetime' do
+          payer, spouse = family_members(2, current_date)
+          unit = family_unit(payer, spouse)
+          result = pay_as(payer, 'lifetime')
+          expect(result.ok?).to be true
+          [payer, spouse].each do |m|
+            expect(Member[m.id].mbr_type).to eq('lifetime')
+            expect(Member[m.id].mbrship_renewal_date.year).to eq(2100)
+          end
+          expect(Unit[unit.id].active).to eq(0)
+          expect(Unit[unit.id].members.map(&:id)).to eq([spouse.id])
+        end
+
+        it 'audits the spouse changes against the payment so they can be rolled back' do
+          payer, spouse = family_members(2, current_date)
+          family_unit(payer, spouse)
+          pay_as(payer, 'lifetime')
+          pay_id = DB[:payments].where(mbr_id: payer.id).get(:id)
+          expect(DB[:audit_logs].where(mbr_id: spouse.id, pay_id: pay_id).select_map(:column))
+            .to match_array(%w[mbr_type mbrship_renewal_date])
+        end
+
+        it 'makes every member lifetime for a current family of 3' do
+          members = family_members(3, current_date)
+          family_unit(*members)
+          expect(pay_as(members.first, 'lifetime').ok?).to be true
+          expect(members.map { |m| Member[m.id].mbr_type }.uniq).to eq(['lifetime'])
+        end
+
+        it 'still refuses a second dues payment from a current family of 2' do
+          payer, spouse = family_members(2, current_date)
+          family_unit(payer, spouse)
+          result = pay_as(payer, 'full')
+          expect(result.ok?).to be false
+          expect(result.message).to include('already paid')
+          expect(Member[payer.id].mbr_type).to eq('family')
+        end
+
+        it 'works as before for an expired family of 2' do
+          payer, spouse = family_members(2, expired_date)
+          family_unit(payer, spouse)
+          expect(pay_as(payer, 'lifetime').ok?).to be true
+          expect(Member[spouse.id].mbr_type).to eq('lifetime')
+        end
+      end
+
       context 'non-renewal followup auto-completion on dues payment' do
         it 'marks an open non_renew_followup action as completed' do
           member = create_member

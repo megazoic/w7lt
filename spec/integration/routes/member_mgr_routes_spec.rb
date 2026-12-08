@@ -642,6 +642,42 @@ module MemberTracker
         expect(last_response.location).to include('/m/payments/show')
       end
 
+      it 'fully undoes a lifetime upgrade of a current family of 2' do
+        ut_id = DB[:unit_types].where(type: 'family').get(:id) || create_unit_type(type: 'family').id
+        unit = create_unit(unit_type: UnitType[ut_id], name: 'Test family')
+        payer, spouse = 2.times.map do
+          create_member(mbr_type: 'family', mbrship_renewal_date: (Date.today - 330).to_time)
+        end
+        [payer, spouse].each { |m| unit.add_member(Member[m.id]) }
+        snapshot = lambda do
+          { members: [payer, spouse].map { |m| Member[m.id].values.slice(:mbr_type, :mbrship_renewal_date,
+                                                                          :mbrship_renewal_active,
+                                                                          :mbrship_renewal_contacts,
+                                                                          :mbrship_renewal_halt) },
+            unit: Unit[unit.id].values.slice(:name, :active),
+            unit_members: DB[:members_units].where(unit_id: unit.id).select_order_map(:mbr_id) }
+        end
+        before = snapshot.call
+
+        result = PaymentService.call({ "mbr_id" => payer.id.to_s,
+          "payment_type" => DB[:payment_types].where(type: 'Dues').get(:id).to_s,
+          "payment_method" => DB[:payment_methods].where(mode: 'Cash').get(:id).to_s,
+          "mbr_type" => "lifetime", "mbr_type_old" => "family", "notes" => "" }, 22)
+        expect(result.ok?).to be true
+        expect(snapshot.call).not_to eq(before)
+
+        pay_id = DB[:payments].where(mbr_id: payer.id).get(:id)
+        post '/m/payments/destroy', 'pay_id' => pay_id.to_s, 'confirm' => 'Yes', 'notes' => ''
+
+        expect(DB[:payments].where(id: pay_id).count).to eq(0)
+        after = snapshot.call
+        expect(after[:members].map { |m| m[:mbr_type] }).to eq(%w[family family])
+        expect(after[:members].map { |m| m[:mbrship_renewal_date].to_date })
+          .to eq(before[:members].map { |m| m[:mbrship_renewal_date].to_date })
+        expect(after[:unit]).to eq(before[:unit])
+        expect(after[:unit_members]).to eq(before[:unit_members])
+      end
+
       it 'redirects without deleting when confirmation is not "Yes"' do
         post '/m/payments/destroy', 'pay_id' => '0', 'confirm' => 'no'
         expect(last_response.status).to eq(302)

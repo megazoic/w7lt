@@ -313,7 +313,9 @@ function validateMbrPayForm(){
 	        }else if (other_pay == false && other_pay_amt == ""){
 			var outline = "Is this correct?\n\n" + "Member type: " + pay_amt_name +
 			"\nPay Amount: $" + pay_amt + "\nPayment Method: " + pmText
-			if (old_mbr_type == 'family' && pay_amt_name != 'family'){
+			if (old_mbr_type == 'family' && (pay_amt_name == 'lifetime' || pay_amt_name == 'honorary')){
+				outline = outline + "\n***Everyone in this family unit will become " + pay_amt_name + "***";
+			}else if (old_mbr_type == 'family' && pay_amt_name != 'family'){
 				outline = outline + "\n***Member type will no longer be family***";
 			}
 			yes = confirm(outline);
