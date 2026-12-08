@@ -1,6 +1,6 @@
 source 'https://rubygems.org'
 
-ruby '3.3.12'
+ruby '3.3.14'
 
 
 gem "puma", "8.0.2"
